@@ -3611,7 +3611,6 @@ body{font-family:'Nunito',sans-serif;background:linear-gradient(160deg,#dcf0fa 0
   </div>
   <div class="ifl-chips" id="ifl-chips"></div>
   <div class="ifl-stats" id="ifl-stats"></div>
-  <div id="ifl-concl"></div>
   <div class="ifl-wrap">
     <div class="ifl-canvas" id="ifl-canvas"></div>
     <div class="ifl-panel" id="ifl-panel"></div>
@@ -23837,7 +23836,7 @@ function iflRender(){
   _iflLoad();
   const f=_iflFlow();
   if(f) _iflSetUi({flow:f.id});
-  if(f && !_iflNode(_iflSel)) _iflSel=(f.nodes.find(n=>!n.parent)||{}).id||null;
+  if(f && _iflSel!=='__concl' && !_iflNode(_iflSel)) _iflSel=(f.nodes.find(n=>!n.parent)||{}).id||null;
   _iflChips(); _iflStats(); _iflCanvas(); _iflPanel();
 }
 function _iflChips(){
@@ -23950,7 +23949,12 @@ function _iflLayout(f){
   roots.forEach(r=>{ walk(r,0); leaf+=0.5; });
   const xs=[PAD]; for(let d=1;d<colW.length;d++) xs[d]=xs[d-1]+colW[d-1]+GAP;
   Object.values(pos).forEach(p=>{ p.x=xs[p.d]; p.y+=PAD+16; });
-  return {pos,W:xs[xs.length-1]+colW[colW.length-1]+PAD,H:leaf*ROW+PAD*2};
+  const bodyW=xs[xs.length-1]+colW[colW.length-1];
+  const ps=Object.values(pos), yy=ps.map(q=>q.y), cy=(Math.min(...yy)+Math.max(...yy))/2;
+  const ctxt=(f.conclusion||'').trim().split('\n')[0];
+  const cw=Math.max(130,_iflW('🏁 '+_iflShort(ctxt||'Conclusion'),true,0)+44);
+  const concl={x:bodyW+GAP,y:cy,w:cw,leaves:ps.filter(q=>!q.kids.length),txt:ctxt};
+  return {pos,concl,W:concl.x+cw+PAD,H:leaf*ROW+PAD*2};
 }
 function _iflSvg(f,forExport){
   const L=_iflLayout(f); if(!L) return '';
@@ -23986,6 +23990,17 @@ function _iflSvg(f,forExport){
       nodes+=`<g data-tg="${n.id}" style="cursor:pointer"><circle cx="${bx}" cy="${by}" r="8" fill="#fff" stroke="#b9c6cf"/><text x="${bx}" y="${by+4}" text-anchor="middle" font-family="Nunito,sans-serif" font-size="12" font-weight="800" fill="#52606d">${n.collapsed?'+':'−'}</text></g>`;
     }
   });
+  /* conclusion node — flow ke end mein */
+  {
+    const c=L.concl, done=_iflDone(f), sel=!forExport&&_iflSel==='__concl', h=34, y=c.y-h/2;
+    c.leaves.forEach(q=>{
+      const x1=q.x+q.w, y1=q.y, mx=(x1+c.x)/2;
+      edges+=`<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${c.y} ${c.x} ${c.y}" fill="none" stroke="${done?'#8fd6b0':'#d3dbe0'}" stroke-width="1.1"/>`;
+    });
+    const label='🏁 '+_iflShort(c.txt||'Conclusion');
+    nodes+=`<g data-id="__concl" style="cursor:pointer"><rect x="${c.x}" y="${y}" width="${c.w}" height="${h}" rx="17" fill="${done?'#17b86a':'#f4f6f8'}" stroke="${sel?'#1b5d82':(done?'#0f9a55':'#b9c6cf')}" stroke-width="${sel?2.5:1.3}"${done?'':' stroke-dasharray="5 4"'}/>`
+      +`<text x="${c.x+c.w/2}" y="${c.y+4}" text-anchor="middle" font-family="Nunito,sans-serif" font-size="12" font-weight="800" fill="${done?'#ffffff':'#8a97a6'}">${done?esc(label):'🔒 Conclusion'}</text></g>`;
+  }
   const W=L.W+20, H=L.H;
   _iflPos={W,H};
   const bg=forExport?`<rect width="${W}" height="${H}" fill="#ffffff"/>`:'';
@@ -24002,6 +24017,7 @@ function _iflCanvas(){
 function _iflPanel(focusText){
   const el=document.getElementById('ifl-panel'); if(!el) return;
   const f=_iflFlow(), n=_iflNode(_iflSel);
+  if(f && _iflSel==='__concl'){ el.innerHTML=_iflConclPanel(f); return; }
   if(!f||!n){ el.innerHTML='<div class="ifl-hint">Flow banao ya node pe click karo.</div>'; return; }
   const k=_iflKids(f), kids=(k[n.id]||[]).length;
   el.innerHTML=`<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">${n.parent?'Node':'Root'} edit</div>
@@ -24039,20 +24055,22 @@ function iflDelLink(pid){
   const n=_iflNode(_iflSel); if(!n) return;
   n.links=(n.links||[]).filter(x=>x!==pid); _iflSave(); _iflCanvas(); _iflPanel();
 }
-function _iflConcl(){
-  const el=document.getElementById('ifl-concl'); if(!el) return;
-  const f=_iflFlow(); if(!f){ el.innerHTML=''; return; }
+function _iflConcl(){ if(_iflSel==='__concl') _iflPanel(); }
+function _iflConclPanel(f){
   const p=_iflProgAll(f,_iflKids(f)), done=p.t>0&&p.d===p.t, has=(f.conclusion||'').trim();
   if(done){
-    el.innerHTML=`<div class="ifl-concl ok"><h4>🏁 Conclusion — flow complete ho gaya${f.completedAt?' · '+new Date(f.completedAt).toLocaleDateString('en-IN'):''}</h4><textarea oninput="iflEditConcl(this.value)" placeholder="Is flow se kya nikla? Result, seekh, aage kya karna hai...">${esc(f.conclusion||'')}</textarea></div>`;
-  }else{
-    el.innerHTML=`<div class="ifl-concl"><h4>🔒 Conclusion</h4><div class="ifl-hint" style="margin:0">Jab saare nodes ✅ Done ya ❌ Chhod diya ho jayenge tab yahan conclusion likh sakoge. Abhi ${Math.max(0,p.t-p.d)} node baaki.</div>${has?`<div style="margin-top:8px;font:600 13px 'Nunito',sans-serif;white-space:pre-wrap;color:var(--muted)">${esc(f.conclusion)}</div>`:''}</div>`;
+    return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--green-dark)">🏁 Conclusion${f.completedAt?' · '+new Date(f.completedAt).toLocaleDateString('en-IN'):''}</div>
+      <div class="ifl-hint">Flow complete ho gaya — ye is flow ka end hai.</div>
+      <label>Conclusion likho</label><textarea style="min-height:160px" oninput="iflEditConcl(this.value)" placeholder="Is flow se kya nikla? Result, seekh, aage kya karna hai...">${esc(f.conclusion||'')}</textarea>`;
   }
+  return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">🔒 Conclusion</div>
+    <div class="ifl-hint">Jab saare nodes ✅ Done ya ❌ Chhod diya ho jayenge tab conclusion likh sakoge. Abhi ${Math.max(0,p.t-p.d)} node baaki.</div>
+    ${has?`<label>Purana conclusion</label><div style="font:600 13px 'Nunito',sans-serif;white-space:pre-wrap;color:var(--muted)">${esc(f.conclusion)}</div>`:''}`;
 }
 function iflEditConcl(v){
   const f=_iflFlow(); if(!f) return;
   f.conclusion=v; if(v.trim()&&!f.completedAt) f.completedAt=new Date().toISOString();
-  _iflSave();
+  _iflSave(); _iflCanvas();
 }
 
 /* ── zoom / export / events ── */
