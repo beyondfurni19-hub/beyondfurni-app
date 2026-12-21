@@ -23824,7 +23824,11 @@ const IFL_ST={
 let IFL={flows:[]}, _iflSel=null, _iflZoom=1, _iflPos=null;
 const _iflCtx=document.createElement('canvas').getContext('2d');
 
-function _iflLoad(){ const d=load(IFL_KEY); IFL=(d&&Array.isArray(d.flows))?d:{flows:[]}; }
+function _iflLoad(){
+  const d=load(IFL_KEY); IFL=(d&&Array.isArray(d.flows))?d:{flows:[]};
+  // purana flow-level conclusion ko pehle parent ke conclusion mein le jao
+  IFL.flows.forEach(f=>{ if(f.conclusion){ const r=(f.nodes||[]).find(n=>!n.parent); if(r&&!r.conclusion){ r.conclusion=f.conclusion; r.completedAt=f.completedAt||null; } f.conclusion=''; } });
+}
 function _iflSave(){ const f=_iflFlow(); if(f) f.updated=new Date().toISOString(); save(IFL_KEY,IFL); }
 function _iflUi(){ try{ return JSON.parse(localStorage.getItem('bf9_ideaflow_ui'))||{}; }catch(e){ return {}; } }
 function _iflSetUi(o){ try{ localStorage.setItem('bf9_ideaflow_ui',JSON.stringify(Object.assign(_iflUi(),o))); }catch(e){} }
@@ -23836,7 +23840,7 @@ function iflRender(){
   _iflLoad();
   const f=_iflFlow();
   if(f) _iflSetUi({flow:f.id});
-  if(f && _iflSel!=='__concl' && !_iflNode(_iflSel)) _iflSel=(f.nodes.find(n=>!n.parent)||{}).id||null;
+  if(f && !(String(_iflSel).startsWith('__concl:') && _iflNode(String(_iflSel).slice(8))) && !_iflNode(_iflSel)) _iflSel=(f.nodes.find(n=>!n.parent)||{}).id||null;
   _iflChips(); _iflStats(); _iflCanvas(); _iflPanel();
 }
 function _iflChips(){
@@ -23874,13 +23878,13 @@ function iflDelFlow(){
 function iflAddChild(){
   const f=_iflFlow(), p=_iflNode(_iflSel); if(!f||!p) return;
   const n={id:_iflId(),parent:p.id,text:'Naya idea',status:'idea',note:'',collapsed:false};
-  p.collapsed=false; f.nodes.push(n); _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true);
+  p.collapsed=false; f.nodes.push(n); _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true); _iflStats();
 }
 function iflAddSibling(){
   const f=_iflFlow(), s=_iflNode(_iflSel); if(!f||!s) return;
   const n={id:_iflId(),parent:s.parent,text:s.parent?'Naya idea':'Naya parent',status:'idea',note:'',collapsed:false};
   const i=f.nodes.indexOf(s); f.nodes.splice(i+1,0,n);
-  _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true);
+  _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true); _iflStats();
 }
 function _iflDesc(f,id){ const out=[]; (function w(x){ f.nodes.filter(n=>n.parent===x).forEach(c=>{ out.push(c.id); w(c.id); }); })(id); return out; }
 function iflDelNode(){
@@ -23921,7 +23925,7 @@ function _iflStats(){
   const pct=p.t?Math.round(p.d*100/p.t):0;
   el.innerHTML=Object.keys(IFL_ST).map(s=>`<span class="ifl-stat" style="color:${IFL_ST[s].c}">${IFL_ST[s].l}: ${cnt[s]||0}</span>`).join('')
     +`<span class="ifl-stat">Total nodes: ${f.nodes.length}</span><div class="ifl-bar"><i style="width:${pct}%"></i></div><span class="ifl-stat" style="color:var(--green-dark)">${p.d}/${p.t} done · ${pct}%</span>`;
-  _iflConcl();
+  _iflConcl(); _iflChips();
 }
 
 /* ── layout + drawing (pure SVG) ── */
@@ -23946,15 +23950,19 @@ function _iflLayout(f){
     pos[n.id]={d,y,w,n,label,badge,hasKids:all.length>0,kids:ch};
     return y;
   }
-  roots.forEach(r=>{ walk(r,0); leaf+=0.5; });
+  const concls=[];
+  roots.forEach(r=>{
+    const had=new Set(Object.keys(pos)); walk(r,0);
+    const mine=Object.keys(pos).filter(i=>!had.has(i)).map(i=>pos[i]), yy=mine.map(q=>q.y);
+    concls.push({root:r,y:(Math.min(...yy)+Math.max(...yy))/2,leaves:mine.filter(q=>!q.kids.length),txt:(r.conclusion||'').trim().split('\n')[0]});
+    leaf+=0.5;
+  });
   const xs=[PAD]; for(let d=1;d<colW.length;d++) xs[d]=xs[d-1]+colW[d-1]+GAP;
   Object.values(pos).forEach(p=>{ p.x=xs[p.d]; p.y+=PAD+16; });
   const bodyW=xs[xs.length-1]+colW[colW.length-1];
-  const ps=Object.values(pos), yy=ps.map(q=>q.y), cy=(Math.min(...yy)+Math.max(...yy))/2;
-  const ctxt=(f.conclusion||'').trim().split('\n')[0];
-  const cw=Math.max(130,_iflW('🏁 '+_iflShort(ctxt||'Conclusion'),true,0)+44);
-  const concl={x:bodyW+GAP,y:cy,w:cw,leaves:ps.filter(q=>!q.kids.length),txt:ctxt};
-  return {pos,concl,W:concl.x+cw+PAD,H:leaf*ROW+PAD*2};
+  concls.forEach(c=>{ c.y+=PAD+16; c.x=bodyW+GAP; c.w=Math.max(130,_iflW('🏁 '+_iflShort(c.txt||'Conclusion'),true,0)+44); });
+  const cwMax=Math.max(...concls.map(c=>c.w));
+  return {pos,concls,W:bodyW+GAP+cwMax+PAD,H:leaf*ROW+PAD*2};
 }
 function _iflSvg(f,forExport){
   const L=_iflLayout(f); if(!L) return '';
@@ -23990,17 +23998,17 @@ function _iflSvg(f,forExport){
       nodes+=`<g data-tg="${n.id}" style="cursor:pointer"><circle cx="${bx}" cy="${by}" r="8" fill="#fff" stroke="#b9c6cf"/><text x="${bx}" y="${by+4}" text-anchor="middle" font-family="Nunito,sans-serif" font-size="12" font-weight="800" fill="#52606d">${n.collapsed?'+':'−'}</text></g>`;
     }
   });
-  /* conclusion node — flow ke end mein */
-  {
-    const c=L.concl, done=_iflDone(f), sel=!forExport&&_iflSel==='__concl', h=34, y=c.y-h/2;
+  /* har parent ka apna conclusion node — uske tree ke end mein */
+  L.concls.forEach(c=>{
+    const done=_iflRootDone(f,c.root), cid='__concl:'+c.root.id, sel=!forExport&&_iflSel===cid, h=34, y=c.y-h/2;
     c.leaves.forEach(q=>{
       const x1=q.x+q.w, y1=q.y, mx=(x1+c.x)/2;
       edges+=`<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${c.y} ${c.x} ${c.y}" fill="none" stroke="${done?'#8fd6b0':'#d3dbe0'}" stroke-width="1.1"/>`;
     });
     const label='🏁 '+_iflShort(c.txt||'Conclusion');
-    nodes+=`<g data-id="__concl" style="cursor:pointer"><rect x="${c.x}" y="${y}" width="${c.w}" height="${h}" rx="17" fill="${done?'#17b86a':'#f4f6f8'}" stroke="${sel?'#1b5d82':(done?'#0f9a55':'#b9c6cf')}" stroke-width="${sel?2.5:1.3}"${done?'':' stroke-dasharray="5 4"'}/>`
+    nodes+=`<g data-id="${cid}" style="cursor:pointer"><rect x="${c.x}" y="${y}" width="${c.w}" height="${h}" rx="17" fill="${done?'#17b86a':'#f4f6f8'}" stroke="${sel?'#1b5d82':(done?'#0f9a55':'#b9c6cf')}" stroke-width="${sel?2.5:1.3}"${done?'':' stroke-dasharray="5 4"'}/>`
       +`<text x="${c.x+c.w/2}" y="${c.y+4}" text-anchor="middle" font-family="Nunito,sans-serif" font-size="12" font-weight="800" fill="${done?'#ffffff':'#8a97a6'}">${done?esc(label):'🔒 Conclusion'}</text></g>`;
-  }
+  });
   const W=L.W+20, H=L.H;
   _iflPos={W,H};
   const bg=forExport?`<rect width="${W}" height="${H}" fill="#ffffff"/>`:'';
@@ -24017,7 +24025,7 @@ function _iflCanvas(){
 function _iflPanel(focusText){
   const el=document.getElementById('ifl-panel'); if(!el) return;
   const f=_iflFlow(), n=_iflNode(_iflSel);
-  if(f && _iflSel==='__concl'){ el.innerHTML=_iflConclPanel(f); return; }
+  if(f && String(_iflSel).startsWith('__concl:')){ const rn=_iflNode(String(_iflSel).slice(8)); if(rn){ el.innerHTML=_iflConclPanel(f,rn); return; } }
   if(!f||!n){ el.innerHTML='<div class="ifl-hint">Flow banao ya node pe click karo.</div>'; return; }
   const k=_iflKids(f), kids=(k[n.id]||[]).length;
   el.innerHTML=`<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">${n.parent?'Node':'Root'} edit</div>
@@ -24035,7 +24043,7 @@ function _iflPanel(focusText){
 function iflNewRoot(){
   const f=_iflFlow(); if(!f){ iflNewFlow(); return; }
   const n={id:_iflId(),parent:null,text:'Naya parent',status:'idea',note:'',collapsed:false};
-  f.nodes.push(n); _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true); _iflStats();
+  f.nodes.push(n); _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true); _iflStats(); _iflStats();
 }
 function _iflLinkUI(f,n){
   const desc=new Set(_iflDesc(f,n.id)), links=n.links||[];
@@ -24055,21 +24063,23 @@ function iflDelLink(pid){
   const n=_iflNode(_iflSel); if(!n) return;
   n.links=(n.links||[]).filter(x=>x!==pid); _iflSave(); _iflCanvas(); _iflPanel();
 }
-function _iflConcl(){ if(_iflSel==='__concl') _iflPanel(); }
-function _iflConclPanel(f){
-  const p=_iflProgAll(f,_iflKids(f)), done=p.t>0&&p.d===p.t, has=(f.conclusion||'').trim();
+function _iflRootDone(f,r){ const p=_iflProg(r,_iflKids(f)); return p.t>0&&p.d===p.t; }
+function _iflConcl(){ if(String(_iflSel).startsWith('__concl:')) _iflPanel(); }
+function _iflConclPanel(f,r){
+  const p=_iflProg(r,_iflKids(f)), done=p.t>0&&p.d===p.t, has=(r.conclusion||'').trim();
+  const nm=esc(_iflShort(r.text));
   if(done){
-    return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--green-dark)">🏁 Conclusion${f.completedAt?' · '+new Date(f.completedAt).toLocaleDateString('en-IN'):''}</div>
-      <div class="ifl-hint">Flow complete ho gaya — ye is flow ka end hai.</div>
-      <label>Conclusion likho</label><textarea style="min-height:160px" oninput="iflEditConcl(this.value)" placeholder="Is flow se kya nikla? Result, seekh, aage kya karna hai...">${esc(f.conclusion||'')}</textarea>`;
+    return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--green-dark)">🏁 Conclusion · ${nm}${r.completedAt?' · '+new Date(r.completedAt).toLocaleDateString('en-IN'):''}</div>
+      <div class="ifl-hint">"${nm}" ka flow complete ho gaya — ye sirf isi parent ka conclusion hai.</div>
+      <label>Conclusion likho</label><textarea style="min-height:160px" oninput="iflEditConcl(this.value)" placeholder="Is flow se kya nikla? Result, seekh, aage kya karna hai...">${esc(r.conclusion||'')}</textarea>`;
   }
-  return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">🔒 Conclusion</div>
-    <div class="ifl-hint">Jab saare nodes ✅ Done ya ❌ Chhod diya ho jayenge tab conclusion likh sakoge. Abhi ${Math.max(0,p.t-p.d)} node baaki.</div>
-    ${has?`<label>Purana conclusion</label><div style="font:600 13px 'Nunito',sans-serif;white-space:pre-wrap;color:var(--muted)">${esc(f.conclusion)}</div>`:''}`;
+  return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">🔒 Conclusion · ${nm}</div>
+    <div class="ifl-hint">"${nm}" ke saare nodes ✅ Done ya ❌ Chhod diya ho jayenge tab is parent ka conclusion likh sakoge. Abhi ${Math.max(0,p.t-p.d)} node baaki.</div>
+    ${has?`<label>Purana conclusion</label><div style="font:600 13px 'Nunito',sans-serif;white-space:pre-wrap;color:var(--muted)">${esc(r.conclusion)}</div>`:''}`;
 }
 function iflEditConcl(v){
-  const f=_iflFlow(); if(!f) return;
-  f.conclusion=v; if(v.trim()&&!f.completedAt) f.completedAt=new Date().toISOString();
+  const r=_iflNode(String(_iflSel).slice(8)); if(!r) return;
+  r.conclusion=v; if(v.trim()&&!r.completedAt) r.completedAt=new Date().toISOString();
   _iflSave(); _iflCanvas();
 }
 
