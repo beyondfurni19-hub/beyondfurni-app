@@ -3590,6 +3590,11 @@ body{font-family:'Nunito',sans-serif;background:linear-gradient(160deg,#dcf0fa 0
 #s-ideaflow .ifl-row .ifl-btn{flex:1 1 auto}
 #s-ideaflow .ifl-empty{padding:50px 16px;text-align:center;color:var(--muted);font-weight:700}
 #s-ideaflow .ifl-hint{font:600 11px 'Nunito',sans-serif;color:var(--muted);margin-top:10px;line-height:1.5}
+#s-ideaflow .ifl-concl{background:#fff;border:1.5px solid var(--border2);border-radius:var(--r);padding:12px 14px;margin-bottom:12px}
+#s-ideaflow .ifl-concl.ok{border-color:var(--green);background:#f3fff8}
+#s-ideaflow .ifl-concl h4{font:900 13px 'Nunito',sans-serif;color:var(--navy2);margin-bottom:6px}
+#s-ideaflow .ifl-concl textarea{width:100%;min-height:70px;padding:9px 10px;border:1.5px solid var(--border2);border-radius:var(--r3);font:600 13px 'Nunito',sans-serif;resize:vertical}
+#s-ideaflow .ifl-link{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;background:#eef4f8;font:700 11px 'Nunito',sans-serif;margin:2px 4px 2px 0}
 @media(max-width:900px){#s-ideaflow .ifl-wrap{grid-template-columns:1fr}#s-ideaflow .ifl-canvas{height:55vh}#s-ideaflow .ifl-panel{position:static}}
 </style>
   <div class="ifl-top">
@@ -3601,10 +3606,12 @@ body{font-family:'Nunito',sans-serif;background:linear-gradient(160deg,#dcf0fa 0
     <button class="ifl-btn" onclick="iflDupFlow()">⧉ Copy</button>
     <button class="ifl-btn" onclick="iflRenameFlow()">✏️ Rename</button>
     <button class="ifl-btn red" onclick="iflDelFlow()">🗑 Flow</button>
+    <button class="ifl-btn" onclick="iflNewRoot()">＋ Naya Parent</button>
     <button class="ifl-btn pri" onclick="iflNewFlow()">＋ Naya Flow</button>
   </div>
   <div class="ifl-chips" id="ifl-chips"></div>
   <div class="ifl-stats" id="ifl-stats"></div>
+  <div id="ifl-concl"></div>
   <div class="ifl-wrap">
     <div class="ifl-canvas" id="ifl-canvas"></div>
     <div class="ifl-panel" id="ifl-panel"></div>
@@ -23835,7 +23842,7 @@ function iflRender(){
 }
 function _iflChips(){
   const f=_iflFlow(), el=document.getElementById('ifl-chips'); if(!el) return;
-  el.innerHTML=IFL.flows.map(x=>`<button class="ifl-chip ${f&&x.id===f.id?'on':''}" onclick="iflPick('${x.id}')">${esc(x.name)}</button>`).join('');
+  el.innerHTML=IFL.flows.map(x=>`<button class="ifl-chip ${f&&x.id===f.id?'on':''}" onclick="iflPick('${x.id}')">${_iflDone(x)?'✅ ':''}${esc(x.name)}</button>`).join('');
 }
 function iflPick(id){ _iflSetUi({flow:id}); _iflSel=null; iflRender(); }
 
@@ -23845,7 +23852,7 @@ function iflNewFlow(){
   if(!name) return;
   _iflLoad();
   const rid=_iflId();
-  const f={id:'f'+Date.now().toString(36),name,created:new Date().toISOString(),nodes:[{id:rid,parent:null,text:name,status:'idea',note:'',collapsed:false}]};
+  const f={id:'f'+Date.now().toString(36),name,created:new Date().toISOString(),conclusion:'',completedAt:null,nodes:[{id:rid,parent:null,text:name,status:'idea',note:'',collapsed:false}]};
   IFL.flows.push(f); _iflSetUi({flow:f.id}); _iflSel=rid; _iflSave(); iflRender();
 }
 function iflRenameFlow(){
@@ -23872,19 +23879,19 @@ function iflAddChild(){
 }
 function iflAddSibling(){
   const f=_iflFlow(), s=_iflNode(_iflSel); if(!f||!s) return;
-  if(!s.parent){ toast('Root ka sibling nahi hota — Child add karo'); return; }
-  const n={id:_iflId(),parent:s.parent,text:'Naya idea',status:'idea',note:'',collapsed:false};
+  const n={id:_iflId(),parent:s.parent,text:s.parent?'Naya idea':'Naya parent',status:'idea',note:'',collapsed:false};
   const i=f.nodes.indexOf(s); f.nodes.splice(i+1,0,n);
   _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true);
 }
 function _iflDesc(f,id){ const out=[]; (function w(x){ f.nodes.filter(n=>n.parent===x).forEach(c=>{ out.push(c.id); w(c.id); }); })(id); return out; }
 function iflDelNode(){
   const f=_iflFlow(), n=_iflNode(_iflSel); if(!f||!n) return;
-  if(!n.parent){ toast('Root delete nahi hota — poora flow delete karna ho to 🗑 Flow dabao'); return; }
+  if(!n.parent && f.nodes.filter(x=>!x.parent).length<=1){ toast('Ye akela parent hai — poora flow delete karna ho to 🗑 Flow dabao'); return; }
   const d=_iflDesc(f,n.id);
   if(!confirm('"'+n.text+'" delete karna hai'+(d.length?' (aur uske '+d.length+' sub-nodes bhi)':'')+'?')) return;
   const gone=new Set([n.id,...d]); f.nodes=f.nodes.filter(x=>!gone.has(x.id));
-  _iflSel=n.parent; _iflSave(); _iflCanvas(); _iflPanel(); _iflStats();
+  f.nodes.forEach(x=>{ if(x.links) x.links=x.links.filter(l=>!gone.has(l)); });
+  _iflSel=n.parent||(f.nodes.find(x=>!x.parent)||{}).id; _iflSave(); _iflCanvas(); _iflPanel(); _iflStats(); _iflChips();
 }
 function iflToggle(id){
   const n=_iflNode(id||_iflSel); if(!n) return;
@@ -23894,8 +23901,8 @@ function iflSelect(id){ _iflSel=id; _iflCanvas(); _iflPanel(); }
 function iflEdit(field,val){
   const n=_iflNode(_iflSel); if(!n) return;
   n[field]=val; _iflSave();
-  if(field==='text'||field==='status'){ _iflCanvas(); _iflStats(); }
-  if(field==='text' && !n.parent){ const f=_iflFlow(); f.name=val||f.name; _iflChips(); }
+  if(field==='text'||field==='status'){ _iflCanvas(); _iflStats(); if(field==='status') _iflChips(); }
+  if(field==='text' && !n.parent){ const f=_iflFlow(); if(f.nodes.find(x=>!x.parent)===n){ f.name=val||f.name; _iflChips(); } }
 }
 
 /* ── stats ── */
@@ -23905,14 +23912,17 @@ function _iflProg(n,k){
   if(!c.length) return n.status==='done'?{d:1,t:1}:n.status==='drop'?{d:0,t:0}:{d:0,t:1};
   return c.reduce((a,x)=>{ const p=_iflProg(x,k); return {d:a.d+p.d,t:a.t+p.t}; },{d:0,t:0});
 }
+function _iflProgAll(f,k){ return f.nodes.filter(n=>!n.parent).reduce((a,r)=>{ const p=_iflProg(r,k); return {d:a.d+p.d,t:a.t+p.t}; },{d:0,t:0}); }
+function _iflDone(f){ const p=_iflProgAll(f,_iflKids(f)); return p.t>0&&p.d===p.t; }
 function _iflStats(){
   const f=_iflFlow(), el=document.getElementById('ifl-stats'); if(!el) return;
-  if(!f){ el.innerHTML=''; return; }
-  const k=_iflKids(f), root=f.nodes.find(n=>!n.parent), p=root?_iflProg(root,k):{d:0,t:0};
+  if(!f){ el.innerHTML=''; _iflConcl(); return; }
+  const k=_iflKids(f), p=_iflProgAll(f,k);
   const cnt={}; f.nodes.forEach(n=>{ cnt[n.status]=(cnt[n.status]||0)+1; });
   const pct=p.t?Math.round(p.d*100/p.t):0;
   el.innerHTML=Object.keys(IFL_ST).map(s=>`<span class="ifl-stat" style="color:${IFL_ST[s].c}">${IFL_ST[s].l}: ${cnt[s]||0}</span>`).join('')
     +`<span class="ifl-stat">Total nodes: ${f.nodes.length}</span><div class="ifl-bar"><i style="width:${pct}%"></i></div><span class="ifl-stat" style="color:var(--green-dark)">${p.d}/${p.t} done · ${pct}%</span>`;
+  _iflConcl();
 }
 
 /* ── layout + drawing (pure SVG) ── */
@@ -23922,7 +23932,7 @@ function _iflW(txt,bold,extra){
 }
 function _iflShort(s){ s=String(s||''); return s.length>34?s.slice(0,33)+'…':s; }
 function _iflLayout(f){
-  const k=_iflKids(f), root=f.nodes.find(n=>!n.parent); if(!root) return null;
+  const k=_iflKids(f), roots=f.nodes.filter(n=>!n.parent); if(!roots.length) return null;
   const ROW=46, GAP=70, PAD=24, pos={}, colW=[]; let leaf=0;
   function walk(n,d){
     const ch=n.collapsed?[]:(k[n.id]||[]);
@@ -23937,10 +23947,10 @@ function _iflLayout(f){
     pos[n.id]={d,y,w,n,label,badge,hasKids:all.length>0,kids:ch};
     return y;
   }
-  walk(root,0);
+  roots.forEach(r=>{ walk(r,0); leaf+=0.5; });
   const xs=[PAD]; for(let d=1;d<colW.length;d++) xs[d]=xs[d-1]+colW[d-1]+GAP;
   Object.values(pos).forEach(p=>{ p.x=xs[p.d]; p.y+=PAD+16; });
-  return {pos,root,W:xs[xs.length-1]+colW[colW.length-1]+PAD,H:leaf*ROW+PAD*2};
+  return {pos,W:xs[xs.length-1]+colW[colW.length-1]+PAD,H:leaf*ROW+PAD*2};
 }
 function _iflSvg(f,forExport){
   const L=_iflLayout(f); if(!L) return '';
@@ -23949,6 +23959,11 @@ function _iflSvg(f,forExport){
     p.kids.forEach(c=>{
       const q=L.pos[c.id], x1=p.x+p.w, y1=p.y, x2=q.x, y2=q.y, mx=(x1+x2)/2;
       edges+=`<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" fill="none" stroke="#b9c6cf" stroke-width="1.3"/>`;
+    });
+    (p.n.links||[]).forEach(lid=>{
+      const q=L.pos[lid]; if(!q) return;
+      const x1=q.x+q.w, y1=q.y, x2=p.x, y2=p.y, mx=(x1+x2)/2;
+      edges+=`<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" fill="none" stroke="#7f93a1" stroke-width="1.3" stroke-dasharray="5 4"/><circle cx="${x1}" cy="${y1}" r="2.5" fill="#7f93a1"/>`;
     });
     if(p.kids.length) edges+=`<circle cx="${p.x+p.w}" cy="${p.y}" r="2.5" fill="#8fa1ad"/>`;
   });
@@ -23993,10 +24008,51 @@ function _iflPanel(focusText){
     <label>Naam</label><input id="ifl-in-text" maxlength="80" value="${esc(n.text).replace(/"/g,'&quot;')}" oninput="iflEdit('text',this.value)">
     <label>Status</label><select onchange="iflEdit('status',this.value)">${Object.keys(IFL_ST).map(s=>`<option value="${s}" ${n.status===s?'selected':''}>${IFL_ST[s].l}</option>`).join('')}</select>
     <label>Note / detail</label><textarea oninput="iflEdit('note',this.value)" placeholder="Is idea ke baare mein likho...">${esc(n.note||'')}</textarea>
+    ${_iflLinkUI(f,n)}
     <div class="ifl-row"><button class="ifl-btn pri" onclick="iflAddChild()">＋ Child</button><button class="ifl-btn" onclick="iflAddSibling()">＋ Sibling</button></div>
     <div class="ifl-row">${kids?`<button class="ifl-btn" onclick="iflToggle()">${n.collapsed?'▸ Expand':'▾ Collapse'} (${kids})</button>`:''}<button class="ifl-btn red" onclick="iflDelNode()">🗑 Delete</button></div>
-    <div class="ifl-hint">Shortcuts: Tab = child · Enter = sibling · Delete = hatao · Node pe double-click = naam edit</div>`;
+    <div class="ifl-hint">Shortcuts: Tab = child · Enter = sibling (parent pe = naya parent) · Delete = hatao · Node pe double-click = naam edit</div>`;
   if(focusText){ const i=document.getElementById('ifl-in-text'); if(i){ i.focus(); i.select(); } }
+}
+
+/* ── multiple parents + conclusion ── */
+function iflNewRoot(){
+  const f=_iflFlow(); if(!f){ iflNewFlow(); return; }
+  const n={id:_iflId(),parent:null,text:'Naya parent',status:'idea',note:'',collapsed:false};
+  f.nodes.push(n); _iflSel=n.id; _iflSave(); _iflCanvas(); _iflPanel(true); _iflStats();
+}
+function _iflLinkUI(f,n){
+  const desc=new Set(_iflDesc(f,n.id)), links=n.links||[];
+  const opts=f.nodes.filter(x=>x.id!==n.id&&!desc.has(x.id)&&x.id!==n.parent&&!links.includes(x.id));
+  const pr=n.parent?_iflNode(n.parent):null;
+  const chips=(pr?`<span class="ifl-link">⬆ ${esc(_iflShort(pr.text))}</span>`:'<span class="ifl-link">Top parent</span>')
+    +links.map(id=>{ const x=_iflNode(id); return x?`<span class="ifl-link">⤴ ${esc(_iflShort(x.text))} <a href="#" onclick="iflDelLink('${id}');return false" style="color:var(--red);text-decoration:none">✕</a></span>`:''; }).join('');
+  const sel=opts.length?`<select onchange="iflAddLink(this.value)" style="margin-top:6px"><option value="">＋ Aur parent jodo…</option>${opts.map(x=>`<option value="${x.id}">${esc(_iflShort(x.text))}</option>`).join('')}</select>`:'';
+  return `<label>Parents (ek se zyada ho sakte hain)</label><div>${chips}</div>${sel}`;
+}
+function iflAddLink(pid){
+  const n=_iflNode(_iflSel); if(!n||!pid) return;
+  n.links=n.links||[]; if(!n.links.includes(pid)) n.links.push(pid);
+  _iflSave(); _iflCanvas(); _iflPanel();
+}
+function iflDelLink(pid){
+  const n=_iflNode(_iflSel); if(!n) return;
+  n.links=(n.links||[]).filter(x=>x!==pid); _iflSave(); _iflCanvas(); _iflPanel();
+}
+function _iflConcl(){
+  const el=document.getElementById('ifl-concl'); if(!el) return;
+  const f=_iflFlow(); if(!f){ el.innerHTML=''; return; }
+  const p=_iflProgAll(f,_iflKids(f)), done=p.t>0&&p.d===p.t, has=(f.conclusion||'').trim();
+  if(done){
+    el.innerHTML=`<div class="ifl-concl ok"><h4>🏁 Conclusion — flow complete ho gaya${f.completedAt?' · '+new Date(f.completedAt).toLocaleDateString('en-IN'):''}</h4><textarea oninput="iflEditConcl(this.value)" placeholder="Is flow se kya nikla? Result, seekh, aage kya karna hai...">${esc(f.conclusion||'')}</textarea></div>`;
+  }else{
+    el.innerHTML=`<div class="ifl-concl"><h4>🔒 Conclusion</h4><div class="ifl-hint" style="margin:0">Jab saare nodes ✅ Done ya ❌ Chhod diya ho jayenge tab yahan conclusion likh sakoge. Abhi ${Math.max(0,p.t-p.d)} node baaki.</div>${has?`<div style="margin-top:8px;font:600 13px 'Nunito',sans-serif;white-space:pre-wrap;color:var(--muted)">${esc(f.conclusion)}</div>`:''}</div>`;
+  }
+}
+function iflEditConcl(v){
+  const f=_iflFlow(); if(!f) return;
+  f.conclusion=v; if(v.trim()&&!f.completedAt) f.completedAt=new Date().toISOString();
+  _iflSave();
 }
 
 /* ── zoom / export / events ── */
