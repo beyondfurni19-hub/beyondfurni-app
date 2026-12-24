@@ -23904,7 +23904,7 @@ function iflSelect(id){ _iflSel=id; _iflCanvas(); _iflPanel(); }
 function iflEdit(field,val){
   const n=_iflNode(_iflSel); if(!n) return;
   n[field]=val; _iflSave();
-  if(field==='text'||field==='status'){ _iflCanvas(); _iflStats(); if(field==='status') _iflChips(); }
+  if(field==='text'||field==='status'||field==='note'){ _iflCanvas(); _iflStats(); if(field==='status') _iflChips(); }
   if(field==='text' && !n.parent){ const f=_iflFlow(); if(f.nodes.find(x=>!x.parent)===n){ f.name=val||f.name; _iflChips(); } }
 }
 
@@ -23929,6 +23929,68 @@ function _iflStats(){
 }
 
 /* ── layout + drawing (pure SVG) ── */
+/* ── calculation layer (amount optional — khali chhodo to normal planning) ── */
+function _iflParseAmt(str){
+  const s=String(str||'').toLowerCase().replace(/[₹,\s]|rs\.?|inr/g,'');
+  if(!s) return null;
+  const terms=s.match(/[+-]?[^+-]+/g); if(!terms) return NaN;
+  const MUL={cr:1e7,crore:1e7,crores:1e7,l:1e5,lac:1e5,lacs:1e5,lakh:1e5,lakhs:1e5,k:1e3,thousand:1e3};
+  let tot=0;
+  for(const t of terms){
+    const m=t.match(/^([+-]?)(\d*\.?\d+)(cr|crores?|l|lacs?|lakhs?|k|thousand)?$/);
+    if(!m) return NaN;
+    tot+=(m[1]==='-'?-1:1)*parseFloat(m[2])*(MUL[m[3]]||1);
+  }
+  return Math.round(tot*100)/100;
+}
+function _iflMoney(n){
+  if(n===null||n===undefined||isNaN(n)) return '';
+  const a=Math.abs(n), tr=x=>String(parseFloat(x.toFixed(2)));
+  const t=a>=1e7?tr(a/1e7)+'Cr':a>=1e5?tr(a/1e5)+'L':a.toLocaleString('en-IN',{maximumFractionDigits:2});
+  return (n<0?'-':'')+'₹'+t;
+}
+function _iflCalc(f,k){
+  const out={}, R=x=>Math.round(x*100)/100;
+  function calc(n,forced){
+    const ch=k[n.id]||[];
+    const res={own:(forced!==undefined?forced:(n.rest?null:(typeof n.amount==='number'&&!isNaN(n.amount)?n.amount:null))),auto:forced!==undefined,eff:null,sum:null,diff:null,kidsAmt:false};
+    out[n.id]=res;
+    let sum=0; const rests=[];
+    ch.forEach(c=>{
+      if(c.rest){ rests.push(c); return; }
+      const r=calc(c); if(c.status!=='drop' && r.eff!==null){ sum+=r.eff; res.kidsAmt=true; }
+    });
+    rests.forEach((c,i)=>{
+      const r=calc(c,res.own!==null?(i===0?R(res.own-sum):0):undefined);
+      if(res.own!==null && c.status!=='drop' && r.eff!==null){ sum+=r.eff; res.kidsAmt=true; }
+    });
+    res.sum=res.kidsAmt?R(sum):null;
+    res.eff=res.own!==null?res.own:res.sum;
+    if(res.own!==null && res.kidsAmt) res.diff=R(res.own-res.sum);
+    return res;
+  }
+  f.nodes.filter(n=>!n.parent).forEach(r=>calc(r));
+  return out;
+}
+function _iflL2(n,c){
+  let amt='', tone='plain';
+  if(c){
+    if(c.own!==null) amt=(c.auto?'↳ ':'')+_iflMoney(c.own);
+    else if(c.sum!==null) amt='Σ '+_iflMoney(c.sum);
+    else if(n.rest) { amt='↳ baaki ?'; tone='over'; }
+    if(c.diff!==null){
+      if(c.diff===0){ amt+=' ✓'; tone='ok'; }
+      else if(c.diff>0){ amt+=' · '+_iflMoney(c.diff)+' baaki'; tone='short'; }
+      else { amt+=' · '+_iflMoney(-c.diff)+' zyada'; tone='over'; }
+    }
+  }
+  const det=String(n.note||'').trim().split('\n')[0];
+  return {amt,tone,det:det.length>30?det.slice(0,29)+'…':det};
+}
+function _iflW2(txt){
+  _iflCtx.font='800 10px Nunito, sans-serif';
+  return Math.ceil(_iflCtx.measureText(txt).width);
+}
 function _iflW(txt,bold,extra){
   _iflCtx.font=(bold?'800':'700')+' 12px Nunito, sans-serif';
   return Math.ceil(_iflCtx.measureText(txt).width)+(extra||0);
@@ -23936,31 +23998,42 @@ function _iflW(txt,bold,extra){
 function _iflShort(s){ s=String(s||''); return s.length>34?s.slice(0,33)+'…':s; }
 function _iflLayout(f){
   const k=_iflKids(f), roots=f.nodes.filter(n=>!n.parent); if(!roots.length) return null;
-  const ROW=46, GAP=70, PAD=24, pos={}, colW=[]; let leaf=0;
+  const calc=_iflCalc(f,k);
+  const any2=f.nodes.some(n=>{ const l=_iflL2(n,calc[n.id]); return l.amt||l.det; });
+  const ROW=any2?56:46, GAP=70, PAD=24, pos={}, colW=[]; let leaf=0;
   function walk(n,d){
     const ch=n.collapsed?[]:(k[n.id]||[]);
     const all=k[n.id]||[], pr=_iflProg(n,k);
     const badge=all.length?(pr.d+'/'+pr.t):'';
     const label=_iflShort(n.text);
-    const w=Math.max(70,_iflW(label,d===0,0)+(badge?_iflW(badge,false,12):0)+44);
+    const l2=_iflL2(n,calc[n.id]), l2txt=(l2.amt||'')+(l2.det?((l2.amt?' · ':'')+l2.det):'');
+    const w=Math.max(70,_iflW(label,d===0,0)+(badge?_iflW(badge,false,12):0)+44,l2txt?_iflW2(l2txt)+44:0);
     colW[d]=Math.max(colW[d]||0,w);
     let y;
     if(!ch.length){ y=leaf*ROW; leaf++; }
     else{ const ys=ch.map(c=>walk(c,d+1)); y=(ys[0]+ys[ys.length-1])/2; }
-    pos[n.id]={d,y,w,n,label,badge,hasKids:all.length>0,kids:ch};
+    pos[n.id]={d,y,w,n,label,badge,l2,l2txt,hasKids:all.length>0,kids:ch};
     return y;
   }
   const concls=[];
   roots.forEach(r=>{
     const had=new Set(Object.keys(pos)); walk(r,0);
     const mine=Object.keys(pos).filter(i=>!had.has(i)).map(i=>pos[i]), yy=mine.map(q=>q.y);
-    concls.push({root:r,y:(Math.min(...yy)+Math.max(...yy))/2,leaves:mine.filter(q=>!q.kids.length),txt:(r.conclusion||'').trim().split('\n')[0]});
+    concls.push({root:r,y:(Math.min(...yy)+Math.max(...yy))/2,leaves:mine.filter(q=>!q.kids.length),txt:(()=>{ const t=(r.conclusion||'').trim().split('\n')[0]; return t.startsWith('📊')?'':t; })()});
     leaf+=0.5;
   });
   const xs=[PAD]; for(let d=1;d<colW.length;d++) xs[d]=xs[d-1]+colW[d-1]+GAP;
   Object.values(pos).forEach(p=>{ p.x=xs[p.d]; p.y+=PAD+16; });
   const bodyW=xs[xs.length-1]+colW[colW.length-1];
-  concls.forEach(c=>{ c.y+=PAD+16; c.x=bodyW+GAP; c.w=Math.max(130,_iflW('🏁 '+_iflShort(c.txt||'Conclusion'),true,0)+44); });
+  concls.forEach(c=>{
+    const rs=calc[c.root.id]; c.res=rs; c.done=_iflRootDone(f,c.root);
+    const mm=rs.diff!==null&&rs.diff!==0;
+    c.amtTxt=rs.eff!==null?(_iflMoney(rs.eff)+(rs.diff===0?' ✓':(mm?' ⚠':''))):'';
+    c.lbDone='🏁 '+([c.amtTxt,c.txt?_iflShort(c.txt).slice(0,26):''].filter(Boolean).join(' · ')||'Conclusion');
+    c.lbLock='🔒 '+(c.amtTxt||'Conclusion');
+    c.y+=PAD+16; c.x=bodyW+GAP;
+    c.w=Math.max(130,_iflW(c.done?c.lbDone:c.lbLock,true,0)+44);
+  });
   const cwMax=Math.max(...concls.map(c=>c.w));
   return {pos,concls,W:bodyW+GAP+cwMax+PAD,H:leaf*ROW+PAD*2};
 }
@@ -23984,14 +24057,17 @@ function _iflSvg(f,forExport){
     const fill=p.d===0?'#0b0b0b':p.d===1?'#dfe3e6':'#ffffff';
     const tc=p.d===0?'#ffffff':'#1f2937';
     const stroke=sel?'#1b5d82':(p.d>=2?'#d6dde2':'none');
-    const h=30, y=p.y-h/2;
+    const l2=p.l2, l2t=p.l2txt, h=l2t?40:30, y=p.y-h/2, ty1=l2t?p.y-3:p.y+4, ty2=p.y+11;
+    const ac=(p.d===0?{ok:'#7ef0b4',short:'#ffc766',over:'#ff9a9a',plain:'#e5e7eb'}:{ok:'#0f9a55',short:'#d98200',over:'#e83a3a',plain:'#52606d'})[l2.tone], dc=p.d===0?'#cbd5e1':'#8a97a6';
     const deco=n.status==='drop'?' text-decoration="line-through"':'';
     nodes+=`<g data-id="${n.id}" style="cursor:pointer">`
-      +`<rect x="${p.x}" y="${y}" width="${p.w}" height="${h}" rx="15" fill="${fill}" stroke="${stroke}" stroke-width="${sel?2.5:1}"/>`
-      +`<circle cx="${p.x+14}" cy="${p.y}" r="4.5" fill="${st.c}" stroke="${p.d===0?'#fff':'none'}" stroke-width="1"/>`
-      +`<text x="${p.x+26}" y="${p.y+4}" font-family="Nunito,sans-serif" font-size="12" font-weight="${p.d===0?800:700}" fill="${tc}"${deco}>${esc(p.label)}</text>`
-      +(p.badge?`<text x="${p.x+p.w-14}" y="${p.y+4}" text-anchor="end" font-family="Nunito,sans-serif" font-size="10" font-weight="800" fill="${p.d===0?'#cbd5e1':'#8a97a6'}">${p.badge}</text>`:'')
-      +(n.note?`<circle cx="${p.x+p.w-4}" cy="${y+4}" r="3" fill="#f59e0b"/>`:'')
+      +`<rect x="${p.x}" y="${y}" width="${p.w}" height="${h}" rx="${h/2}" fill="${fill}" stroke="${stroke}" stroke-width="${sel?2.5:1}"/>`
+      +`<circle cx="${p.x+14}" cy="${l2t?p.y-5:p.y}" r="4.5" fill="${st.c}" stroke="${p.d===0?'#fff':'none'}" stroke-width="1"/>`
+      +`<text x="${p.x+26}" y="${ty1}" font-family="Nunito,sans-serif" font-size="12" font-weight="${p.d===0?800:700}" fill="${tc}"${deco}>${esc(p.label)}</text>`
+      +(p.badge?`<text x="${p.x+p.w-14}" y="${ty1}" text-anchor="end" font-family="Nunito,sans-serif" font-size="10" font-weight="800" fill="${dc}">${p.badge}</text>`:'')
+      +(l2t?`<text x="${p.x+26}" y="${ty2}" font-family="Nunito,sans-serif" font-size="10"${deco}>`
+        +(l2.amt?`<tspan font-weight="800" fill="${ac}">${esc(l2.amt)}</tspan>`:'')
+        +(l2.det?`<tspan font-weight="600" fill="${dc}">${esc((l2.amt?' · ':'')+l2.det)}</tspan>`:'')+`</text>`:'')
       +`</g>`;
     if(p.hasKids){
       const bx=p.x+p.w+10, by=p.y;
@@ -24000,14 +24076,14 @@ function _iflSvg(f,forExport){
   });
   /* har parent ka apna conclusion node — uske tree ke end mein */
   L.concls.forEach(c=>{
-    const done=_iflRootDone(f,c.root), cid='__concl:'+c.root.id, sel=!forExport&&_iflSel===cid, h=34, y=c.y-h/2;
+    const done=c.done, mm=c.res.diff!==null&&c.res.diff!==0, cid='__concl:'+c.root.id, sel=!forExport&&_iflSel===cid, h=34, y=c.y-h/2;
+    const fillC=done?(mm?'#f59e0b':'#17b86a'):'#f4f6f8', strokeC=sel?'#1b5d82':(done?(mm?'#c47a00':'#0f9a55'):'#b9c6cf');
     c.leaves.forEach(q=>{
       const x1=q.x+q.w, y1=q.y, mx=(x1+c.x)/2;
-      edges+=`<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${c.y} ${c.x} ${c.y}" fill="none" stroke="${done?'#8fd6b0':'#d3dbe0'}" stroke-width="1.1"/>`;
+      edges+=`<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${c.y} ${c.x} ${c.y}" fill="none" stroke="${done?(mm?'#f3cf8f':'#8fd6b0'):'#d3dbe0'}" stroke-width="1.1"/>`;
     });
-    const label='🏁 '+_iflShort(c.txt||'Conclusion');
-    nodes+=`<g data-id="${cid}" style="cursor:pointer"><rect x="${c.x}" y="${y}" width="${c.w}" height="${h}" rx="17" fill="${done?'#17b86a':'#f4f6f8'}" stroke="${sel?'#1b5d82':(done?'#0f9a55':'#b9c6cf')}" stroke-width="${sel?2.5:1.3}"${done?'':' stroke-dasharray="5 4"'}/>`
-      +`<text x="${c.x+c.w/2}" y="${c.y+4}" text-anchor="middle" font-family="Nunito,sans-serif" font-size="12" font-weight="800" fill="${done?'#ffffff':'#8a97a6'}">${done?esc(label):'🔒 Conclusion'}</text></g>`;
+    nodes+=`<g data-id="${cid}" style="cursor:pointer"><rect x="${c.x}" y="${y}" width="${c.w}" height="${h}" rx="17" fill="${fillC}" stroke="${strokeC}" stroke-width="${sel?2.5:1.3}"${done?'':' stroke-dasharray="5 4"'}/>`
+      +`<text x="${c.x+c.w/2}" y="${c.y+4}" text-anchor="middle" font-family="Nunito,sans-serif" font-size="12" font-weight="800" fill="${done?'#ffffff':'#8a97a6'}">${esc(done?c.lbDone:c.lbLock)}</text></g>`;
   });
   const W=L.W+20, H=L.H;
   _iflPos={W,H};
@@ -24031,7 +24107,11 @@ function _iflPanel(focusText){
   el.innerHTML=`<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">${n.parent?'Node':'Root'} edit</div>
     <label>Naam</label><input id="ifl-in-text" maxlength="80" value="${esc(n.text).replace(/"/g,'&quot;')}" oninput="iflEdit('text',this.value)">
     <label>Status</label><select onchange="iflEdit('status',this.value)">${Object.keys(IFL_ST).map(s=>`<option value="${s}" ${n.status===s?'selected':''}>${IFL_ST[s].l}</option>`).join('')}</select>
-    <label>Note / detail</label><textarea oninput="iflEdit('note',this.value)" placeholder="Is idea ke baare mein likho...">${esc(n.note||'')}</textarea>
+    <label>Amount (optional — calculation ke liye: 7L, 50k, 4L+3L)</label>
+    <input id="ifl-in-amt" ${n.rest?'disabled':''} value="${esc(n.amtRaw||'').replace(/"/g,'&quot;')}" placeholder="${n.rest?'Auto: baaki amount':'jaise 7L'}" oninput="iflEditAmt(this.value)">
+    ${n.parent?`<label style="text-transform:none;letter-spacing:0;display:flex;gap:6px;align-items:center;font-size:11px"><input type="checkbox" style="width:auto;padding:0" ${n.rest?'checked':''} onchange="iflToggleRest(this.checked)"> Baaki (auto): parent ka amount − baaki siblings</label>`:''}
+    <div id="ifl-calc-info" class="ifl-hint" style="margin-top:6px">${_iflCalcInfo(f,n)}</div>
+    <label>Detail (node ke neeche chhota dikhega)</label><textarea oninput="iflEdit('note',this.value)" placeholder="Is idea ke baare mein likho...">${esc(n.note||'')}</textarea>
     ${_iflLinkUI(f,n)}
     <div class="ifl-row"><button class="ifl-btn pri" onclick="iflAddChild()">＋ Child</button><button class="ifl-btn" onclick="iflAddSibling()">＋ Sibling</button></div>
     <div class="ifl-row">${kids?`<button class="ifl-btn" onclick="iflToggle()">${n.collapsed?'▸ Expand':'▾ Collapse'} (${kids})</button>`:''}<button class="ifl-btn red" onclick="iflDelNode()">🗑 Delete</button></div>
@@ -24065,22 +24145,79 @@ function iflDelLink(pid){
 }
 function _iflRootDone(f,r){ const p=_iflProg(r,_iflKids(f)); return p.t>0&&p.d===p.t; }
 function _iflConcl(){ if(String(_iflSel).startsWith('__concl:')) _iflPanel(); }
+function _iflCalcCard(f,r){
+  const c=_iflCalc(f,_iflKids(f))[r.id]; if(!c||c.eff===null) return '';
+  const row=(a,b,col)=>`<tr><td style="padding:2px 0">${a}</td><td style="text-align:right;padding:2px 0;${col?'color:'+col:''}"><b>${b}</b></td></tr>`;
+  let rows=row(c.own!==null?'Plan amount':'Total',_iflMoney(c.eff)), msg='', col='#d6dde2', bg='#fafcfd';
+  if(c.kidsAmt&&c.own!==null){
+    rows+=row('Allocate hua',_iflMoney(c.sum));
+    if(c.diff===0){ msg='✓ Amount plan se match karta hai'; col='#8fd6b0'; bg='#f3fff8'; rows+=row('Farak','₹0','#0f9a55'); }
+    else if(c.diff>0){ msg='⚠ '+_iflMoney(c.diff)+' plan mein se allocate nahi hua'; col='#f3cf8f'; bg='#fff9ee'; rows+=row('Farak',_iflMoney(c.diff)+' baaki','#d98200'); }
+    else { msg='⚠ Plan se '+_iflMoney(-c.diff)+' zyada allocate hua'; col='#f3b4b4'; bg='#fff4f4'; rows+=row('Farak',_iflMoney(-c.diff)+' zyada','#e83a3a'); }
+  }
+  return `<div style="margin:10px 0;padding:10px 12px;border-radius:10px;border:1px solid ${col};background:${bg};font:700 12px 'Nunito',sans-serif"><table style="width:100%;border-collapse:collapse">${rows}</table>${msg?`<div style="margin-top:6px">${msg}</div>`:''}</div>`;
+}
+function _iflCalcText(f,r){
+  const k=_iflKids(f), calc=_iflCalc(f,k), lines=[];
+  (function w(n,d){
+    if(n.status==='drop') return;
+    const c=calc[n.id]; let t='  '.repeat(d)+(d?'• ':'')+n.text;
+    if(c.eff!==null){ t+=' — '+_iflMoney(c.eff); if(c.diff===0) t+=' ✓'; else if(c.diff>0) t+=' ('+_iflMoney(c.diff)+' baaki)'; else if(c.diff<0) t+=' ('+_iflMoney(-c.diff)+' zyada)'; }
+    lines.push(t); (k[n.id]||[]).forEach(x=>w(x,d+1));
+  })(r,0);
+  const c=calc[r.id]; let head='';
+  if(c.eff!==null) head=c.diff===null?('Total '+_iflMoney(c.eff)):(c.diff===0?('Plan '+_iflMoney(c.own)+' = allocate '+_iflMoney(c.sum)+' ✓ match'):('Plan '+_iflMoney(c.own)+', allocate '+_iflMoney(c.sum)+' — farak '+_iflMoney(Math.abs(c.diff))+' ⚠'));
+  return '📊 Calculation\n'+(head?head+'\n':'')+lines.join('\n');
+}
+function iflInsertCalc(){
+  const r=_iflNode(String(_iflSel).slice(8)), f=_iflFlow(); if(!r||!f) return;
+  const cur=(r.conclusion||'').trim(), i=cur.indexOf('📊 Calculation'), base=(i>=0?cur.slice(0,i):cur).trim();
+  r.conclusion=(base?base+'\n\n':'')+_iflCalcText(f,r);
+  if(!r.completedAt) r.completedAt=new Date().toISOString();
+  _iflSave(); _iflCanvas(); _iflPanel();
+}
 function _iflConclPanel(f,r){
   const p=_iflProg(r,_iflKids(f)), done=p.t>0&&p.d===p.t, has=(r.conclusion||'').trim();
-  const nm=esc(_iflShort(r.text));
+  const nm=esc(_iflShort(r.text)), card=_iflCalcCard(f,r), hasAmt=!!card;
   if(done){
     return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--green-dark)">🏁 Conclusion · ${nm}${r.completedAt?' · '+new Date(r.completedAt).toLocaleDateString('en-IN'):''}</div>
       <div class="ifl-hint">"${nm}" ka flow complete ho gaya — ye sirf isi parent ka conclusion hai.</div>
+      ${card}
+      ${hasAmt?`<button class="ifl-btn" style="width:100%" onclick="iflInsertCalc()">📊 Calculation summary conclusion mein daalo / update karo</button>`:''}
       <label>Conclusion likho</label><textarea style="min-height:160px" oninput="iflEditConcl(this.value)" placeholder="Is flow se kya nikla? Result, seekh, aage kya karna hai...">${esc(r.conclusion||'')}</textarea>`;
   }
   return `<div style="font:900 14px 'Nunito',sans-serif;color:var(--navy2)">🔒 Conclusion · ${nm}</div>
     <div class="ifl-hint">"${nm}" ke saare nodes ✅ Done ya ❌ Chhod diya ho jayenge tab is parent ka conclusion likh sakoge. Abhi ${Math.max(0,p.t-p.d)} node baaki.</div>
+    ${card}
     ${has?`<label>Purana conclusion</label><div style="font:600 13px 'Nunito',sans-serif;white-space:pre-wrap;color:var(--muted)">${esc(r.conclusion)}</div>`:''}`;
 }
 function iflEditConcl(v){
   const r=_iflNode(String(_iflSel).slice(8)); if(!r) return;
   r.conclusion=v; if(v.trim()&&!r.completedAt) r.completedAt=new Date().toISOString();
   _iflSave(); _iflCanvas();
+}
+
+function _iflCalcInfo(f,n){
+  const c=_iflCalc(f,_iflKids(f))[n.id]; if(!c) return '';
+  const raw=String(n.amtRaw||'').trim(), bad=raw&&isNaN(_iflParseAmt(raw));
+  let h='';
+  if(bad) h+='<span style="color:var(--red)">⚠ Amount samajh nahi aaya (jaise 7L, 50k, 2.5 lakh, 4L+3L)</span>';
+  if(n.rest) h+=(h?'<br>':'')+(c.own!==null?'Auto baaki: <b>'+_iflMoney(c.own)+'</b>':'⚠ Baaki ke liye parent ka amount set karo');
+  if(c.kidsAmt){
+    h+=(h?'<br>':'')+'Children ka total: <b>'+_iflMoney(c.sum)+'</b>';
+    if(c.diff!==null) h+=c.diff===0?' <span style="color:#0f9a55">✓ match</span>':(c.diff>0?' · <span style="color:#d98200">'+_iflMoney(c.diff)+' abhi allocate karna baaki</span>':' · <span style="color:var(--red)">'+_iflMoney(-c.diff)+' zyada allocate ho gaya</span>');
+  }
+  return h||'Amount khali chhodo to ye normal planning node rahega. Chhod diya (❌) nodes total mein nahi ginte.';
+}
+function iflEditAmt(v){
+  const n=_iflNode(_iflSel); if(!n) return;
+  n.amtRaw=v; const q=_iflParseAmt(v); n.amount=(q===null||isNaN(q))?null:q;
+  _iflSave(); _iflCanvas();
+  const el=document.getElementById('ifl-calc-info'); if(el) el.innerHTML=_iflCalcInfo(_iflFlow(),n);
+}
+function iflToggleRest(on){
+  const n=_iflNode(_iflSel); if(!n) return;
+  n.rest=!!on; _iflSave(); _iflCanvas(); _iflPanel();
 }
 
 /* ── zoom / export / events ── */
